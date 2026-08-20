@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "zen.cinewall",
+  "name": "CineWall",
+  "version": "0.3.0",
+  "author": "Zen",
+  "license": "MIT",
+  "description": "Search TMDB, download display-matched 4K movie backdrops, and set them as Omarchy backgrounds.",
+  "homepage": "https://github.com/ZenDeveloper7/CineWall",
+  "keywords": [
+    "movies",
+    "wallpapers",
+    "4k",
+    "backgrounds",
+    "tmdb",
+    "hyprland"
+  ],
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "activation": "on-demand",
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "CineWall",
+    "description": "Download display-matched 4K TMDB backdrops and set them as Omarchy backgrounds.",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "language": "en-US"
+    },
+    "schema": [
+      {
+        "key": "language",
+        "type": "string",
+        "label": "TMDB language",
+        "description": "Language tag for titles and descriptions, for example en-US or hi-IN.",
+        "defaultValue": "en-US"
+      }
+    ]
+  }
+}
