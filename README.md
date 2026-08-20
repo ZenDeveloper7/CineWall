@@ -4,6 +4,28 @@ CineWall is an Omarchy Quattro bar widget that searches TMDB for a movie, detect
 
 The plugin ID is `zen.cinewall`.
 
+## About
+
+CineWall brings movie artwork into Omarchy without embedding a shared API credential. It analyzes the focused display before fetching files, accepts only display-matched original backdrops at least 3840 pixels wide, shows per-file download progress, and provides confirmed controls for deleting one wallpaper or the full CineWall collection.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. The plugin displays TMDB's approved logo and required notice in its credits footer. Movie metadata and artwork remain subject to TMDB's terms and their respective owners' rights.
+
+## Screenshots
+
+### Search and download
+
+![CineWall movie search with display-aware 4K download controls](assets/cinewall-search.png)
+
+### Applied wallpaper
+
+![A movie backdrop downloaded and applied by CineWall](assets/cinewall-wallpaper.png)
+
+### Omarchy background picker
+
+![Downloaded CineWall backdrops in the Omarchy background picker](assets/cinewall-background-picker.png)
+
+![Another CineWall backdrop selected in the Omarchy background gallery](assets/cinewall-background-gallery.png)
+
 ## Installation
 
 ```bash
