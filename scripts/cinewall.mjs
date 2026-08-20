@@ -8,18 +8,15 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const APP_ID = "zen.cinewall";
-const LEGACY_APP_ID = "zen.premiere-pulse";
 const API_BASE = "https://api.themoviedb.org/3";
 const IMAGE_BASE = "https://image.tmdb.org/t/p/original";
 const STATE_HOME = process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state");
 const CONFIG_HOME = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-const CUSTOM_STATE_DIR = process.env.CINEWALL_STATE_DIR || process.env.PREMIERE_PULSE_STATE_DIR || "";
+const CUSTOM_STATE_DIR = process.env.CINEWALL_STATE_DIR || "";
 const STATE_DIR = CUSTOM_STATE_DIR || path.join(STATE_HOME, "omarchy-cinewall");
 const STATE_FILE = path.join(STATE_DIR, "state.json");
-const LEGACY_STATE_FILE = CUSTOM_STATE_DIR ? "" : path.join(STATE_HOME, "omarchy-premiere-pulse", "state.json");
 const CURRENT_THEME_FILE = path.join(STATE_HOME, "omarchy", "current", "theme.name");
 const KEYRING_ATTRIBUTES = ["service", APP_ID, "credential", "tmdb-read-token"];
-const LEGACY_KEYRING_ATTRIBUTES = ["service", LEGACY_APP_ID, "credential", "tmdb-read-token"];
 const FOUR_K_WIDTH = 3840;
 const MAX_ASPECT_DELTA = 0.10;
 const MAX_IMAGE_BYTES = 80 * 1024 * 1024;
@@ -75,16 +72,12 @@ function normalizeState(raw) {
 }
 
 function loadState() {
-  for (const candidate of [STATE_FILE, LEGACY_STATE_FILE].filter(Boolean)) {
-    try {
-      const state = normalizeState(JSON.parse(fs.readFileSync(candidate, "utf8")));
-      const cleaned = purgeExpiredWallpapers(state);
-      if (cleaned.removed > 0) saveState(cleaned.state);
-      return cleaned.state;
-    }
-    catch (_) {}
-  }
-  return defaultState();
+  let state;
+  try { state = normalizeState(JSON.parse(fs.readFileSync(STATE_FILE, "utf8"))); }
+  catch (_) { return defaultState(); }
+  const cleaned = purgeExpiredWallpapers(state);
+  if (cleaned.removed > 0) saveState(cleaned.state);
+  return cleaned.state;
 }
 
 function downloadIsExpired(item, now = Date.now()) {
@@ -92,13 +85,26 @@ function downloadIsExpired(item, now = Date.now()) {
   return !Number.isFinite(downloadedAt) || now - downloadedAt >= MAX_CACHE_AGE_MS;
 }
 
-function isOwnedWallpaper(item) {
+function isOwnedWallpaper(item, configHome = CONFIG_HOME) {
   const fileName = String(item?.fileName || "");
   const filePath = path.resolve(String(item?.path || ""));
-  const backgroundRoot = path.resolve(CONFIG_HOME, "omarchy", "backgrounds") + path.sep;
+  const backgroundRoot = path.resolve(configHome, "omarchy", "backgrounds") + path.sep;
   return filePath.startsWith(backgroundRoot)
     && path.basename(filePath) === fileName
     && /^tmdb-[0-9]+-[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(fileName);
+}
+
+function deleteOwnedWallpaper(item, configHome = CONFIG_HOME) {
+  if (!isOwnedWallpaper(item, configHome)) throw new Error("CineWall will only delete wallpapers that it created");
+  try {
+    const details = fs.lstatSync(item.path);
+    if (!details.isFile() || details.isSymbolicLink()) throw new Error("CineWall will not delete links or non-file paths");
+    fs.unlinkSync(item.path);
+    return true;
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 function purgeExpiredWallpapers(state, now = Date.now()) {
@@ -111,8 +117,7 @@ function purgeExpiredWallpapers(state, now = Date.now()) {
     }
     if (isOwnedWallpaper(item)) {
       try {
-        const details = fs.lstatSync(item.path);
-        if (details.isFile() && !details.isSymbolicLink()) fs.unlinkSync(item.path);
+        deleteOwnedWallpaper(item);
       } catch (error) {
         if (error?.code !== "ENOENT") {
           kept.push(item);
@@ -142,15 +147,9 @@ function keyring(args, input = undefined) {
 }
 
 function getToken() {
-  let result = keyring(["lookup", ...KEYRING_ATTRIBUTES]);
+  const result = keyring(["lookup", ...KEYRING_ATTRIBUTES]);
   if (result.error?.code === "ENOENT") throw new Error("secret-tool is required but is not installed");
-  let token = result.status === 0 ? String(result.stdout || "").trim() : "";
-  if (token) return token;
-  result = keyring(["lookup", ...LEGACY_KEYRING_ATTRIBUTES]);
-  if (result.error?.code === "ENOENT") throw new Error("secret-tool is required but is not installed");
-  token = result.status === 0 ? String(result.stdout || "").trim() : "";
-  if (token) storeToken(token);
-  return token;
+  return result.status === 0 ? String(result.stdout || "").trim() : "";
 }
 
 function storeToken(token) {
@@ -174,7 +173,7 @@ async function apiRequest(endpoint, params = {}, suppliedToken = "") {
   const token = suppliedToken || getToken();
   if (!token) throw new Error("Add a TMDB API Read Access Token first");
   const url = new URL(`${API_BASE}${endpoint}`);
-  const headers = { Accept: "application/json", "User-Agent": "cinewall/0.3.1" };
+  const headers = { Accept: "application/json", "User-Agent": "cinewall/0.4.0" };
   if (token.startsWith("eyJ")) headers.Authorization = `Bearer ${token}`;
   else url.searchParams.set("api_key", token);
   for (const [key, value] of Object.entries(params)) {
@@ -433,6 +432,49 @@ async function operationSet(fileName) {
   return publicState(state, true, detectDisplays());
 }
 
+async function operationDelete(fileName) {
+  const state = loadState();
+  const name = String(fileName || "");
+  if (!/^[A-Za-z0-9._-]+$/.test(name)) throw new Error("Invalid wallpaper name");
+  const wallpaper = state.wallpapers.find(item => item.fileName === name);
+  if (!wallpaper) throw new Error("That wallpaper is no longer available");
+  const deleted = deleteOwnedWallpaper(wallpaper);
+  state.wallpapers = state.wallpapers.filter(item => item.fileName !== name);
+  if (state.wallpapers.length === 0) {
+    state.lastMovie = null;
+    state.lastDownloadedAt = "";
+  }
+  saveState(state);
+  return { ...publicState(state, Boolean(getToken()), detectDisplays()), deleted: deleted ? 1 : 0 };
+}
+
+async function operationDeleteAll() {
+  const state = loadState();
+  const kept = [];
+  const failures = [];
+  let deleted = 0;
+  for (const wallpaper of state.wallpapers) {
+    try {
+      if (!isOwnedWallpaper(wallpaper)) {
+        kept.push(wallpaper);
+        continue;
+      }
+      deleteOwnedWallpaper(wallpaper);
+      deleted++;
+    } catch (error) {
+      kept.push(wallpaper);
+      failures.push({ fileName: wallpaper.fileName, error: String(error.message || error) });
+    }
+  }
+  state.wallpapers = kept;
+  if (state.wallpapers.length === 0) {
+    state.lastMovie = null;
+    state.lastDownloadedAt = "";
+  }
+  saveState(state);
+  return { ...publicState(state, Boolean(getToken()), detectDisplays()), deleted, failures };
+}
+
 async function operationNext() {
   runOmarchy("omarchy-theme-bg-next", []);
   return publicState(loadState(), Boolean(getToken()), detectDisplays());
@@ -447,6 +489,8 @@ async function run(operation, args) {
     case "language": return operationLanguage(args[0]);
     case "download": return operationDownload(args[0]);
     case "set": return operationSet(args[0]);
+    case "delete": return operationDelete(args[0]);
+    case "delete-all": return operationDeleteAll();
     case "next": return operationNext();
     default: throw new Error(`Unknown operation: ${operation || "(blank)"}`);
   }
@@ -470,7 +514,9 @@ export {
   FOUR_K_WIDTH,
   MAX_CACHE_AGE_MS,
   MAX_ASPECT_DELTA,
+  deleteOwnedWallpaper,
   downloadIsExpired,
+  isOwnedWallpaper,
   normalizeDisplays,
   normalizeState,
   progressPayload,

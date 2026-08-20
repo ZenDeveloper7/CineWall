@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
 import {
   FOUR_K_WIDTH,
   MAX_CACHE_AGE_MS,
+  deleteOwnedWallpaper,
   downloadIsExpired,
+  isOwnedWallpaper,
   normalizeDisplays,
   normalizeState,
   progressPayload,
@@ -38,6 +43,26 @@ test("TMDB downloads expire within six months", () => {
   assert.equal(downloadIsExpired({ downloadedAt: new Date(now - MAX_CACHE_AGE_MS + 1000).toISOString() }, now), false);
   assert.equal(downloadIsExpired({ downloadedAt: new Date(now - MAX_CACHE_AGE_MS).toISOString() }, now), true);
   assert.equal(downloadIsExpired({ downloadedAt: "" }, now), true);
+});
+
+test("wallpaper deletion is limited to CineWall-owned regular files", t => {
+  const configHome = fs.mkdtempSync(path.join(os.tmpdir(), "cinewall-delete-"));
+  t.after(() => fs.rmSync(configHome, { recursive: true, force: true }));
+  const backgroundDir = path.join(configHome, "omarchy", "backgrounds", "test-theme");
+  fs.mkdirSync(backgroundDir, { recursive: true });
+
+  const fileName = "tmdb-550-safe.jpg";
+  const filePath = path.join(backgroundDir, fileName);
+  fs.writeFileSync(filePath, "image");
+  const owned = { fileName, path: filePath };
+  assert.equal(isOwnedWallpaper(owned, configHome), true);
+  assert.equal(deleteOwnedWallpaper(owned, configHome), true);
+  assert.equal(fs.existsSync(filePath), false);
+  assert.equal(deleteOwnedWallpaper(owned, configHome), false);
+
+  const outside = { fileName, path: path.join(configHome, fileName) };
+  assert.equal(isOwnedWallpaper(outside, configHome), false);
+  assert.throws(() => deleteOwnedWallpaper(outside, configHome), /only delete wallpapers that it created/);
 });
 
 test("display detection ignores inactive outputs and handles rotation", () => {

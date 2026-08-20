@@ -138,6 +138,8 @@ Item {
   }
   function downloadMovie(movieId) { if (!downloading) enqueue("download", [Number(movieId)], "") }
   function setWallpaper(fileName) { enqueue("set", [String(fileName || "")], "") }
+  function deleteWallpaper(fileName) { enqueue("delete", [String(fileName || "")], "") }
+  function deleteAllWallpapers() { enqueue("delete-all", [], "") }
   function nextWallpaper() { enqueue("next", [], "") }
   function openFolder() {
     if (!wallpapers.length) return

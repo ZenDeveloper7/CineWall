@@ -2,7 +2,7 @@
 
 CineWall is an Omarchy Quattro bar widget that searches TMDB for a movie, detects the focused Hyprland display, downloads every suitable 4K backdrop with live progress, and sets the highest-rated match as the current Omarchy background.
 
-The plugin ID is `zen.cinewall`. Upgrades from the earlier `zen.premiere-pulse` build automatically copy the legacy keyring credential and read the previous state.
+The plugin ID is `zen.cinewall`.
 
 ## Installation
 
@@ -64,7 +64,7 @@ Disable and remove the plugin with:
 omarchy plugin remove zen.cinewall
 ```
 
-The downloaded wallpapers and local state are intentionally left in place so uninstalling does not unexpectedly delete user files. To remove all CineWall data as well, first remove the plugin, then delete only `tmdb-*` files from the current theme's Omarchy background directory and remove `${XDG_STATE_HOME:-~/.local/state}/omarchy-cinewall/`. Clear the keyring token with the `secret-tool clear` command above.
+Before uninstalling, use CineWall's confirmed **Delete all** action if you also want to remove every downloaded wallpaper. Plugin removal intentionally leaves wallpapers and local state in place so uninstalling never deletes user files unexpectedly. To remove the remaining state, delete `${XDG_STATE_HOME:-~/.local/state}/omarchy-cinewall/`. Clear the keyring token with the `secret-tool clear` command above.
 
 ## Usage
 
@@ -73,6 +73,7 @@ The downloaded wallpapers and local state are intentionally left in place so uni
 3. Search for a movie.
 4. Choose **Download & set 4K**. This explicitly downloads every matching backdrop and sets the highest-rated one as the current background.
 5. Use **Set** on any downloaded image, or middle-click the bar icon to cycle backgrounds.
+6. Use the trash button beside one wallpaper to delete it, or the trash button in the header to delete all CineWall wallpapers. Both actions require confirmation.
 
 ## Validation
 

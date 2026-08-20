@@ -12,11 +12,34 @@ BarWidget {
   readonly property var wallpaperService: bar && bar.shell ? bar.shell.serviceFor(moduleName) : null
   readonly property bool opened: popupOpen
   property bool popupOpen: false
+  property string deleteTargetFileName: ""
+  property string deleteTargetTitle: ""
+  property bool deleteAllRequested: false
+  property bool deleteConfirmOpen: false
 
   function open() { popupOpen = true }
   function close() { popupOpen = false }
   function closeForPopoutSwitch() { close() }
   function toggle() { popupOpen ? close() : open() }
+  function requestDelete(fileName, title) {
+    deleteTargetFileName = String(fileName || "")
+    deleteTargetTitle = String(title || "wallpaper")
+    deleteAllRequested = false
+    deleteConfirmOpen = true
+  }
+  function requestDeleteAll() {
+    deleteTargetFileName = ""
+    deleteTargetTitle = ""
+    deleteAllRequested = true
+    deleteConfirmOpen = true
+  }
+  function cancelDelete() { deleteConfirmOpen = false }
+  function confirmDelete() {
+    deleteConfirmOpen = false
+    if (!wallpaperService) return
+    if (deleteAllRequested) wallpaperService.deleteAllWallpapers()
+    else wallpaperService.deleteWallpaper(deleteTargetFileName)
+  }
   function syncSettings() {
     if (wallpaperService) wallpaperService.setLanguage(setting("language", "en-US"))
   }
@@ -84,7 +107,7 @@ BarWidget {
           spacing: Style.space(8)
 
           Column {
-            width: parent.width - nextButton.width - folderButton.width - parent.spacing * 2
+            width: parent.width - nextButton.width - folderButton.width - deleteAllButton.width - parent.spacing * 3
 
             Text {
               text: "CineWall"
@@ -122,6 +145,16 @@ BarWidget {
             enabled: root.wallpaperService && root.wallpaperService.wallpapers.length > 0
             opacity: enabled ? 1 : 0.45
             onClicked: root.wallpaperService.openFolder()
+          }
+
+          Button {
+            id: deleteAllButton
+            iconText: "󰆴"
+            tooltipText: "Delete all CineWall wallpapers"
+            foreground: Color.urgent
+            enabled: root.wallpaperService && root.wallpaperService.wallpapers.length > 0 && !root.wallpaperService.busy
+            opacity: enabled ? 1 : 0.45
+            onClicked: root.requestDeleteAll()
           }
         }
 
@@ -415,7 +448,7 @@ BarWidget {
                     }
 
                     Column {
-                      width: parent.width - Style.space(110) - setButton.width - parent.spacing * 2
+                      width: parent.width - Style.space(110) - setButton.width - deleteButton.width - parent.spacing * 3
                       anchors.verticalCenter: parent.verticalCenter
 
                       Text {
@@ -442,6 +475,17 @@ BarWidget {
                       text: "Set"
                       foreground: root.bar ? root.bar.foreground : Color.foreground
                       onClicked: root.wallpaperService.setWallpaper(wallpaperRow.modelData.fileName)
+                    }
+
+                    Button {
+                      id: deleteButton
+                      anchors.verticalCenter: parent.verticalCenter
+                      iconText: "󰆴"
+                      tooltipText: "Delete this wallpaper"
+                      foreground: Color.urgent
+                      enabled: root.wallpaperService && !root.wallpaperService.busy
+                      opacity: enabled ? 1 : 0.45
+                      onClicked: root.requestDelete(wallpaperRow.modelData.fileName, wallpaperRow.modelData.movieTitle)
                     }
                   }
                 }
@@ -483,6 +527,21 @@ BarWidget {
           font.pixelSize: Style.font.caption
           horizontalAlignment: Text.AlignHCenter
         }
+      }
+
+      ConfirmDialog {
+        id: deleteConfirm
+        anchors.fill: parent
+        opened: root.deleteConfirmOpen
+        z: 10
+        message: root.deleteAllRequested
+          ? "Delete all downloaded CineWall wallpapers? This cannot be undone."
+          : "Delete the downloaded wallpaper for " + root.deleteTargetTitle + "? This cannot be undone."
+        confirmText: "Delete"
+        background: root.bar ? root.bar.background : Color.background
+        foreground: root.bar ? root.bar.foreground : Color.foreground
+        onCanceled: root.cancelDelete()
+        onConfirmed: root.confirmDelete()
       }
     }
   }

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "zen.cinewall",
   "name": "CineWall",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "author": "Zen",
   "license": "MIT",
   "description": "Search TMDB, download display-matched 4K movie backdrops, and set them as Omarchy backgrounds.",
