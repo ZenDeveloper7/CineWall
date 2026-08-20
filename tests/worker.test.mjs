@@ -4,6 +4,8 @@ import test from "node:test";
 
 import {
   FOUR_K_WIDTH,
+  MAX_CACHE_AGE_MS,
+  downloadIsExpired,
   normalizeDisplays,
   normalizeState,
   progressPayload,
@@ -29,6 +31,13 @@ test("download progress payload is bounded and machine-readable", () => {
     fileName: "wallpaper.jpg"
   });
   assert.equal(progressPayload(99, 5, "Dune").completed, 5);
+});
+
+test("TMDB downloads expire within six months", () => {
+  const now = Date.parse("2026-08-20T00:00:00.000Z");
+  assert.equal(downloadIsExpired({ downloadedAt: new Date(now - MAX_CACHE_AGE_MS + 1000).toISOString() }, now), false);
+  assert.equal(downloadIsExpired({ downloadedAt: new Date(now - MAX_CACHE_AGE_MS).toISOString() }, now), true);
+  assert.equal(downloadIsExpired({ downloadedAt: "" }, now), true);
 });
 
 test("display detection ignores inactive outputs and handles rotation", () => {

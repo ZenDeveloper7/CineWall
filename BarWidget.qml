@@ -347,7 +347,7 @@ BarWidget {
                       Button {
                         id: downloadButton
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Get all 4K"
+                        text: "Download & set 4K"
                         foreground: root.bar ? root.bar.foreground : Color.foreground
                         bordered: true
                         enabled: root.wallpaperService && !root.wallpaperService.busy
@@ -460,16 +460,29 @@ BarWidget {
         }
       }
 
-      Text {
+      Column {
         id: attribution
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        text: "This product uses the TMDB API but is not endorsed or certified by TMDB."
-        color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.5)
-        font.family: Style.font.family
-        font.pixelSize: Style.font.caption
-        horizontalAlignment: Text.AlignHCenter
+        spacing: Style.space(2)
+
+        Image {
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: Style.space(42)
+          height: Style.space(18)
+          source: Qt.resolvedUrl("assets/tmdb-short-blue.svg")
+          fillMode: Image.PreserveAspectFit
+        }
+
+        Text {
+          width: parent.width
+          text: "This product uses the TMDB API but is not endorsed or certified by TMDB."
+          color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.5)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+          horizontalAlignment: Text.AlignHCenter
+        }
       }
     }
   }

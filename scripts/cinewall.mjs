@@ -23,6 +23,7 @@ const LEGACY_KEYRING_ATTRIBUTES = ["service", LEGACY_APP_ID, "credential", "tmdb
 const FOUR_K_WIDTH = 3840;
 const MAX_ASPECT_DELTA = 0.10;
 const MAX_IMAGE_BYTES = 80 * 1024 * 1024;
+const MAX_CACHE_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 
 function defaultState() {
   return {
@@ -75,10 +76,53 @@ function normalizeState(raw) {
 
 function loadState() {
   for (const candidate of [STATE_FILE, LEGACY_STATE_FILE].filter(Boolean)) {
-    try { return normalizeState(JSON.parse(fs.readFileSync(candidate, "utf8"))); }
+    try {
+      const state = normalizeState(JSON.parse(fs.readFileSync(candidate, "utf8")));
+      const cleaned = purgeExpiredWallpapers(state);
+      if (cleaned.removed > 0) saveState(cleaned.state);
+      return cleaned.state;
+    }
     catch (_) {}
   }
   return defaultState();
+}
+
+function downloadIsExpired(item, now = Date.now()) {
+  const downloadedAt = Date.parse(String(item?.downloadedAt || ""));
+  return !Number.isFinite(downloadedAt) || now - downloadedAt >= MAX_CACHE_AGE_MS;
+}
+
+function isOwnedWallpaper(item) {
+  const fileName = String(item?.fileName || "");
+  const filePath = path.resolve(String(item?.path || ""));
+  const backgroundRoot = path.resolve(CONFIG_HOME, "omarchy", "backgrounds") + path.sep;
+  return filePath.startsWith(backgroundRoot)
+    && path.basename(filePath) === fileName
+    && /^tmdb-[0-9]+-[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(fileName);
+}
+
+function purgeExpiredWallpapers(state, now = Date.now()) {
+  const kept = [];
+  let removed = 0;
+  for (const item of state.wallpapers) {
+    if (!downloadIsExpired(item, now)) {
+      kept.push(item);
+      continue;
+    }
+    if (isOwnedWallpaper(item)) {
+      try {
+        const details = fs.lstatSync(item.path);
+        if (details.isFile() && !details.isSymbolicLink()) fs.unlinkSync(item.path);
+      } catch (error) {
+        if (error?.code !== "ENOENT") {
+          kept.push(item);
+          continue;
+        }
+      }
+    }
+    removed++;
+  }
+  return { state: { ...state, wallpapers: kept }, removed };
 }
 
 function saveState(state) {
@@ -130,7 +174,7 @@ async function apiRequest(endpoint, params = {}, suppliedToken = "") {
   const token = suppliedToken || getToken();
   if (!token) throw new Error("Add a TMDB API Read Access Token first");
   const url = new URL(`${API_BASE}${endpoint}`);
-  const headers = { Accept: "application/json", "User-Agent": "cinewall/0.3" };
+  const headers = { Accept: "application/json", "User-Agent": "cinewall/0.3.1" };
   if (token.startsWith("eyJ")) headers.Authorization = `Bearer ${token}`;
   else url.searchParams.set("api_key", token);
   for (const [key, value] of Object.entries(params)) {
@@ -424,7 +468,9 @@ if (isMain) await main();
 
 export {
   FOUR_K_WIDTH,
+  MAX_CACHE_AGE_MS,
   MAX_ASPECT_DELTA,
+  downloadIsExpired,
   normalizeDisplays,
   normalizeState,
   progressPayload,
