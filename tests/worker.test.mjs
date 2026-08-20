@@ -8,17 +8,63 @@ import test from "node:test";
 import {
   FOUR_K_WIDTH,
   MAX_CACHE_AGE_MS,
+  chooseTmdbMovie,
   deleteOwnedWallpaper,
   downloadIsExpired,
   isOwnedWallpaper,
   normalizeDisplays,
+  normalizeFrameThrowerResults,
   normalizeState,
   progressPayload,
   readStdinLine,
+  safeFrameThrowerPreviewUrl,
   selectBackdrops,
   targetDisplay,
   wallpaperFileName
 } from "../scripts/cinewall.mjs";
+
+test("FrameThrower frames collapse to distinct film discovery results", () => {
+  const results = normalizeFrameThrowerResults({ data: [
+    {
+      id: "frame-low",
+      thumbnail: "https://example.test/low.webp",
+      score: 0.5,
+      prompt: "Orange haze",
+      film: { title: "Blade Runner 2049", year: 2017, slug: "blade-runner-2049-2017", director: "Denis Villeneuve" }
+    },
+    {
+      id: "frame-high",
+      thumbnail: "https://example.test/high.webp",
+      score: 0.9,
+      film: { title: "Blade Runner 2049", year: 2017, slug: "blade-runner-2049-2017", director: "Denis Villeneuve" }
+    },
+    {
+      id: "frame-other",
+      thumbUrl: "https://example.test/other.webp",
+      film: { title: "Dune", year: 2021, slug: "dune-2021", tmdbId: 438631 }
+    }
+  ] });
+  assert.equal(results.length, 2);
+  assert.equal(results[0].provider, "framethrower");
+  assert.equal(results[0].previewUrl, "https://example.test/high.webp");
+  assert.equal(results[1].tmdbId, 438631);
+});
+
+test("FrameThrower film identity resolves to the best TMDB title and year", () => {
+  const match = chooseTmdbMovie({ results: [
+    { id: 1, title: "Dune", release_date: "1984-12-14", popularity: 100 },
+    { id: 2, title: "Dune", release_date: "2021-09-15", popularity: 50 },
+    { id: 3, title: "Dune: Part Two", release_date: "2024-02-27", popularity: 500 }
+  ] }, "Dune", 2021);
+  assert.equal(match.id, 2);
+});
+
+test("FrameThrower preview downloads are restricted to approved HTTPS hosts", () => {
+  assert.equal(safeFrameThrowerPreviewUrl("https://frames.shotspot.pro/thumb/a.jpg.webp").hostname, "frames.shotspot.pro");
+  assert.equal(safeFrameThrowerPreviewUrl("https://cdn.framethrower.ai/a.webp").hostname, "cdn.framethrower.ai");
+  assert.equal(safeFrameThrowerPreviewUrl("http://frames.shotspot.pro/a.webp"), null);
+  assert.equal(safeFrameThrowerPreviewUrl("https://example.com/a.webp"), null);
+});
 
 test("credential input survives stdin closing after the first line", async () => {
   const token = "0123456789abcdef0123456789abcdef";

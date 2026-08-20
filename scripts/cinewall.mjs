@@ -5,21 +5,27 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 const APP_ID = "zen.cinewall";
 const API_BASE = "https://api.themoviedb.org/3";
 const IMAGE_BASE = "https://image.tmdb.org/t/p/original";
+const FRAMETHROWER_API_BASE = "https://framethrower.ai/api/v1";
 const STATE_HOME = process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state");
 const CONFIG_HOME = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
 const CUSTOM_STATE_DIR = process.env.CINEWALL_STATE_DIR || "";
 const STATE_DIR = CUSTOM_STATE_DIR || path.join(STATE_HOME, "omarchy-cinewall");
 const STATE_FILE = path.join(STATE_DIR, "state.json");
+const PREVIEW_CACHE_DIR = path.join(STATE_DIR, "framethrower-previews");
 const CURRENT_THEME_FILE = path.join(STATE_HOME, "omarchy", "current", "theme.name");
-const KEYRING_ATTRIBUTES = ["service", APP_ID, "credential", "tmdb-read-token"];
+const TMDB_KEYRING_ATTRIBUTES = ["service", APP_ID, "credential", "tmdb-read-token"];
+const FRAMETHROWER_KEYRING_ATTRIBUTES = ["service", APP_ID, "credential", "framethrower-api-token"];
 const FOUR_K_WIDTH = 3840;
 const MAX_ASPECT_DELTA = 0.10;
 const MAX_IMAGE_BYTES = 80 * 1024 * 1024;
+const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
+const PREVIEW_CACHE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CACHE_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 
 function defaultState() {
@@ -146,22 +152,27 @@ function keyring(args, input = undefined) {
   });
 }
 
-function getToken() {
-  const result = keyring(["lookup", ...KEYRING_ATTRIBUTES]);
+function getKeyringSecret(attributes) {
+  const result = keyring(["lookup", ...attributes]);
   if (result.error?.code === "ENOENT") throw new Error("secret-tool is required but is not installed");
   return result.status === 0 ? String(result.stdout || "").trim() : "";
 }
 
-function storeToken(token) {
-  const result = keyring(["store", "--label=CineWall TMDB token", ...KEYRING_ATTRIBUTES], `${token}\n`);
+function storeKeyringSecret(label, attributes, value) {
+  const result = keyring(["store", `--label=${label}`, ...attributes], `${value}\n`);
   if (result.error?.code === "ENOENT") throw new Error("secret-tool is required but is not installed");
-  if (result.status !== 0) throw new Error(String(result.stderr || "Could not save the TMDB token").trim());
+  if (result.status !== 0) throw new Error(String(result.stderr || "Could not save the API token").trim());
 }
 
-function clearToken() {
-  const result = keyring(["clear", ...KEYRING_ATTRIBUTES]);
+function clearKeyringSecret(attributes) {
+  const result = keyring(["clear", ...attributes]);
   if (result.error?.code === "ENOENT") throw new Error("secret-tool is required but is not installed");
 }
+
+const getTmdbToken = () => getKeyringSecret(TMDB_KEYRING_ATTRIBUTES);
+const getFrameThrowerToken = () => getKeyringSecret(FRAMETHROWER_KEYRING_ATTRIBUTES);
+const storeTmdbToken = token => storeKeyringSecret("CineWall TMDB token", TMDB_KEYRING_ATTRIBUTES, token);
+const storeFrameThrowerToken = token => storeKeyringSecret("CineWall FrameThrower token", FRAMETHROWER_KEYRING_ATTRIBUTES, token);
 
 async function readStdinLine(input = process.stdin) {
   const reader = readline.createInterface({ input, crlfDelay: Infinity });
@@ -170,7 +181,7 @@ async function readStdinLine(input = process.stdin) {
 }
 
 async function apiRequest(endpoint, params = {}, suppliedToken = "") {
-  const token = suppliedToken || getToken();
+  const token = suppliedToken || getTmdbToken();
   if (!token) throw new Error("Add a TMDB API Read Access Token first");
   const url = new URL(`${API_BASE}${endpoint}`);
   const headers = { Accept: "application/json", "User-Agent": "cinewall/0.4.0" };
@@ -195,6 +206,146 @@ async function apiRequest(endpoint, params = {}, suppliedToken = "") {
     throw new Error(String(payload?.status_message || `TMDB request failed (${response.status})`));
   }
   return payload;
+}
+
+async function frameThrowerRequest(endpoint, options = {}, suppliedToken = "") {
+  const token = suppliedToken || getFrameThrowerToken();
+  if (!token) throw new Error("Add a FrameThrower API token to use Mood / scene discovery");
+  const url = new URL(`${FRAMETHROWER_API_BASE}${endpoint}`);
+  for (const [key, value] of Object.entries(options.params || {})) {
+    if (value !== undefined && value !== null && String(value) !== "") url.searchParams.set(key, String(value));
+  }
+  const method = options.method || "GET";
+  const headers = {
+    Accept: "application/json",
+    Authorization: `Bearer ${token}`,
+    "User-Agent": "cinewall/0.5.0"
+  };
+  let body;
+  if (options.body) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(options.body);
+  }
+  let response;
+  try {
+    response = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(20000) });
+  } catch (error) {
+    if (error?.name === "TimeoutError") throw new Error("FrameThrower took too long to respond");
+    throw new Error("Could not reach FrameThrower");
+  }
+  let payload;
+  try { payload = await response.json(); }
+  catch (_) { throw new Error(`FrameThrower returned an unreadable response (${response.status})`); }
+  if (!response.ok) {
+    if (response.status === 401) throw new Error("FrameThrower rejected that token");
+    if (response.status === 402) throw new Error("FrameThrower credits are exhausted; top up in FrameThrower Settings → Billing");
+    throw new Error(String(payload?.error || `FrameThrower request failed (${response.status})`));
+  }
+  return payload;
+}
+
+function normalizeFrameThrowerResults(payload) {
+  const frames = Array.isArray(payload?.data) ? payload.data : [];
+  const byFilm = new Map();
+  for (const frame of frames) {
+    const film = frame?.film && typeof frame.film === "object" ? frame.film : {};
+    const title = String(film.title || "").trim();
+    const slug = String(film.slug || "").trim();
+    if (!title || !slug) continue;
+    const result = {
+      provider: "framethrower",
+      title,
+      originalTitle: title,
+      releaseDate: Number(film.year) > 0 ? `${Math.floor(Number(film.year))}` : "",
+      year: Math.floor(Number(film.year)) || 0,
+      slug,
+      tmdbId: Math.floor(Number(film.tmdbId || film.tmdb_id)) || 0,
+      previewUrl: String(frame.thumbnail || frame.thumbUrl || ""),
+      deepLink: String(frame.url || frame.deepLink || ""),
+      director: String(film.director || ""),
+      cinematographer: String(film.cinematographer || film.dp || ""),
+      sceneDescription: String(frame.prompt || frame.metadata?.sceneDescription || ""),
+      score: Number(frame.score) || 0
+    };
+    const previous = byFilm.get(slug);
+    if (!previous || result.score > previous.score) byFilm.set(slug, result);
+  }
+  return [...byFilm.values()].slice(0, 8);
+}
+
+function safeFrameThrowerPreviewUrl(value) {
+  let url;
+  try { url = new URL(String(value || "")); }
+  catch (_) { return null; }
+  const host = url.hostname.toLowerCase();
+  if (url.protocol !== "https:" || (host !== "frames.shotspot.pro" && !host.endsWith(".framethrower.ai"))) return null;
+  return url;
+}
+
+function purgePreviewCache(now = Date.now()) {
+  let entries;
+  try { entries = fs.readdirSync(PREVIEW_CACHE_DIR, { withFileTypes: true }); }
+  catch (_) { return; }
+  for (const entry of entries) {
+    if (!entry.isFile() || !/^[a-f0-9]{64}\.jpg$/.test(entry.name)) continue;
+    const filePath = path.join(PREVIEW_CACHE_DIR, entry.name);
+    try {
+      if (now - fs.statSync(filePath).mtimeMs >= PREVIEW_CACHE_AGE_MS) fs.unlinkSync(filePath);
+    } catch (_) {}
+  }
+}
+
+async function cacheFrameThrowerPreview(value) {
+  const url = safeFrameThrowerPreviewUrl(value);
+  if (!url) return "";
+  const fileName = `${createHash("sha256").update(url.href).digest("hex")}.jpg`;
+  const destination = path.join(PREVIEW_CACHE_DIR, fileName);
+  try {
+    if (fs.statSync(destination).isFile() && fs.statSync(destination).size > 0) return destination;
+  } catch (_) {}
+  if (spawnSync("magick", ["-version"], { stdio: "ignore" }).status !== 0) return "";
+  let response;
+  try { response = await fetch(url, { signal: AbortSignal.timeout(15000) }); }
+  catch (_) { return ""; }
+  if (!response.ok || !String(response.headers.get("content-type") || "").startsWith("image/")) return "";
+  const declaredSize = Number(response.headers.get("content-length")) || 0;
+  if (declaredSize > MAX_PREVIEW_BYTES) return "";
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length || bytes.length > MAX_PREVIEW_BYTES) return "";
+  fs.mkdirSync(PREVIEW_CACHE_DIR, { recursive: true, mode: 0o700 });
+  const input = path.join(PREVIEW_CACHE_DIR, `.${fileName}.${process.pid}.webp`);
+  const output = path.join(PREVIEW_CACHE_DIR, `.${fileName}.${process.pid}.jpg`);
+  try {
+    fs.writeFileSync(input, bytes, { mode: 0o600 });
+    const converted = spawnSync("magick", [input, "-auto-orient", "-thumbnail", "480x270>", "-strip", "-quality", "85", output], {
+      encoding: "utf8"
+    });
+    if (converted.status !== 0 || !fs.existsSync(output)) return "";
+    fs.chmodSync(output, 0o600);
+    fs.renameSync(output, destination);
+    return destination;
+  } finally {
+    try { fs.unlinkSync(input); } catch (_) {}
+    try { fs.unlinkSync(output); } catch (_) {}
+  }
+}
+
+function chooseTmdbMovie(payload, title, year = 0) {
+  const wantedTitle = String(title || "").trim().toLocaleLowerCase();
+  const wantedYear = Math.floor(Number(year)) || 0;
+  const candidates = (Array.isArray(payload?.results) ? payload.results : [])
+    .filter(movie => Math.floor(Number(movie?.id)) > 0)
+    .map(movie => {
+      const names = [movie.title, movie.original_title].map(value => String(value || "").trim().toLocaleLowerCase());
+      const releaseYear = Math.floor(Number(String(movie.release_date || "").slice(0, 4))) || 0;
+      let score = names.includes(wantedTitle) ? 100 : 0;
+      if (wantedYear && releaseYear === wantedYear) score += 50;
+      else if (wantedYear && releaseYear && Math.abs(releaseYear - wantedYear) === 1) score += 10;
+      score += Math.min(20, Math.max(0, Number(movie.popularity) || 0));
+      return { movie, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  return candidates[0]?.movie || null;
 }
 
 function normalizeDisplays(monitors) {
@@ -315,10 +466,11 @@ function runOmarchy(command, args) {
   if (result.status !== 0) throw new Error(String(result.stderr || `Could not run ${command}`).trim());
 }
 
-function publicState(state, configured, displayInfo = null) {
+function publicState(state, configured, displayInfo = null, frameThrowerConfigured = Boolean(getFrameThrowerToken())) {
   const normalized = normalizeState(state);
   return {
     configured,
+    frameThrowerConfigured,
     language: normalized.language,
     wallpapers: normalized.wallpapers.filter(item => fs.existsSync(item.path)),
     lastMovie: normalized.lastMovie,
@@ -329,22 +481,30 @@ function publicState(state, configured, displayInfo = null) {
 }
 
 async function operationStatus() {
-  return publicState(loadState(), Boolean(getToken()), detectDisplays());
+  return publicState(loadState(), Boolean(getTmdbToken()), detectDisplays());
 }
 
 async function operationSetToken() {
   const token = await readStdinLine();
   if (token.length < 20 || /\s/.test(token)) throw new Error("That does not look like a TMDB token");
   await apiRequest("/configuration", {}, token);
-  storeToken(token);
+  storeTmdbToken(token);
   return publicState(loadState(), true, detectDisplays());
+}
+
+async function operationSetFrameThrowerToken() {
+  const token = await readStdinLine();
+  if (!/^ft_[A-Za-z0-9_-]{12,}$/.test(token)) throw new Error("That does not look like a FrameThrower token");
+  await frameThrowerRequest("/suggest", { params: { q: "kub" } }, token);
+  storeFrameThrowerToken(token);
+  return publicState(loadState(), Boolean(getTmdbToken()), detectDisplays(), true);
 }
 
 async function operationSearch(query) {
   const state = loadState();
   const text = String(query || "").trim();
   const displayInfo = detectDisplays();
-  if (text.length < 2) return { ...publicState(state, Boolean(getToken()), displayInfo), results: [] };
+  if (text.length < 2) return { ...publicState(state, Boolean(getTmdbToken()), displayInfo), results: [] };
   const payload = await apiRequest("/search/movie", {
     query: text,
     include_adult: "false",
@@ -361,11 +521,44 @@ async function operationSearch(query) {
   return { ...publicState(state, true, displayInfo), results };
 }
 
+async function operationDiscover(query) {
+  const state = loadState();
+  const text = String(query || "").trim();
+  const displayInfo = detectDisplays();
+  if (text.length < 2) return { ...publicState(state, Boolean(getTmdbToken()), displayInfo), results: [] };
+  const payload = await frameThrowerRequest("/search", {
+    method: "POST",
+    body: { query: text, limit: 20, mode: "hybrid" }
+  });
+  purgePreviewCache();
+  const results = normalizeFrameThrowerResults(payload);
+  await Promise.all(results.map(async result => { result.previewPath = await cacheFrameThrowerPreview(result.previewUrl); }));
+  return { ...publicState(state, Boolean(getTmdbToken()), displayInfo, true), results };
+}
+
 async function operationLanguage(language) {
   const state = loadState();
   state.language = normalizeLanguage(language);
   saveState(state);
-  return publicState(state, Boolean(getToken()), detectDisplays());
+  return publicState(state, Boolean(getTmdbToken()), detectDisplays());
+}
+
+async function operationDownloadDiscovery(title, year, suppliedTmdbId) {
+  let id = Math.floor(Number(suppliedTmdbId)) || 0;
+  if (!id) {
+    const state = loadState();
+    const payload = await apiRequest("/search/movie", {
+      query: String(title || "").trim(),
+      include_adult: "false",
+      language: state.language,
+      page: 1,
+      year: Math.floor(Number(year)) || undefined
+    });
+    const match = chooseTmdbMovie(payload, title, year);
+    id = Math.floor(Number(match?.id)) || 0;
+  }
+  if (!id) throw new Error(`TMDB could not match the FrameThrower film “${String(title || "Movie")}”`);
+  return operationDownload(id);
 }
 
 async function operationDownload(movieId) {
@@ -445,7 +638,7 @@ async function operationDelete(fileName) {
     state.lastDownloadedAt = "";
   }
   saveState(state);
-  return { ...publicState(state, Boolean(getToken()), detectDisplays()), deleted: deleted ? 1 : 0 };
+  return { ...publicState(state, Boolean(getTmdbToken()), detectDisplays()), deleted: deleted ? 1 : 0 };
 }
 
 async function operationDeleteAll() {
@@ -472,22 +665,26 @@ async function operationDeleteAll() {
     state.lastDownloadedAt = "";
   }
   saveState(state);
-  return { ...publicState(state, Boolean(getToken()), detectDisplays()), deleted, failures };
+  return { ...publicState(state, Boolean(getTmdbToken()), detectDisplays()), deleted, failures };
 }
 
 async function operationNext() {
   runOmarchy("omarchy-theme-bg-next", []);
-  return publicState(loadState(), Boolean(getToken()), detectDisplays());
+  return publicState(loadState(), Boolean(getTmdbToken()), detectDisplays());
 }
 
 async function run(operation, args) {
   switch (operation) {
     case "status": return operationStatus();
     case "token-set": return operationSetToken();
-    case "token-clear": clearToken(); return publicState(loadState(), false, detectDisplays());
+    case "token-clear": clearKeyringSecret(TMDB_KEYRING_ATTRIBUTES); return publicState(loadState(), false, detectDisplays());
+    case "framethrower-token-set": return operationSetFrameThrowerToken();
+    case "framethrower-token-clear": clearKeyringSecret(FRAMETHROWER_KEYRING_ATTRIBUTES); return publicState(loadState(), Boolean(getTmdbToken()), detectDisplays(), false);
     case "search": return operationSearch(args.join(" "));
+    case "discover": return operationDiscover(args.join(" "));
     case "language": return operationLanguage(args[0]);
     case "download": return operationDownload(args[0]);
+    case "download-discovery": return operationDownloadDiscovery(args[0], args[1], args[2]);
     case "set": return operationSet(args[0]);
     case "delete": return operationDelete(args[0]);
     case "delete-all": return operationDeleteAll();
@@ -517,6 +714,9 @@ export {
   deleteOwnedWallpaper,
   downloadIsExpired,
   isOwnedWallpaper,
+  chooseTmdbMovie,
+  normalizeFrameThrowerResults,
+  safeFrameThrowerPreviewUrl,
   normalizeDisplays,
   normalizeState,
   progressPayload,

@@ -1,14 +1,16 @@
 # CineWall
 
-CineWall is an Omarchy Quattro bar widget that searches TMDB for a movie, detects the focused Hyprland display, downloads every suitable 4K backdrop with live progress, and sets the highest-rated match as the current Omarchy background.
+CineWall is an Omarchy Quattro bar widget that finds films either by title through TMDB or by mood, scene, lighting, and composition through FrameThrower. It then detects the focused Hyprland display, downloads every suitable 4K backdrop from TMDB with live progress, and sets the highest-rated match as the current Omarchy background.
 
 The plugin ID is `zen.cinewall`.
 
 ## About
 
-CineWall brings movie artwork into Omarchy without embedding a shared API credential. It analyzes the focused display before fetching files, accepts only display-matched original backdrops at least 3840 pixels wide, shows per-file download progress, and provides confirmed controls for deleting one wallpaper or the full CineWall collection.
+CineWall brings movie artwork into Omarchy without embedding shared API credentials. Its optional FrameThrower discovery mode turns visual ideas such as “neon rain at night” into films, while TMDB remains the source of downloadable 4K artwork. CineWall analyzes the focused display before fetching files, accepts only display-matched original backdrops at least 3840 pixels wide, shows per-file download progress, and provides confirmed controls for deleting one wallpaper or the full CineWall collection.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. The plugin displays TMDB's approved logo and required notice in its credits footer. Movie metadata and artwork remain subject to TMDB's terms and their respective owners' rights.
+
+FrameThrower is used only for optional reference discovery. CineWall displays its reduced-resolution reference thumbnails in search results, links the chosen reference back to its film identity, and obtains wallpaper files from TMDB—not FrameThrower. FrameThrower calls are credit-metered and governed by its Terms of Service and Intended Use Policy.
 
 ## Screenshots
 
@@ -48,11 +50,13 @@ All matching originals are downloaded. The highest-rated match is set immediatel
 - Omarchy 4 (Quattro) on Hyprland
 - Node.js 20 or newer
 - `libsecret` (`secret-tool`) and a working desktop keyring
+- ImageMagick (`magick`) to convert FrameThrower WebP reference thumbnails for Qt display
 - A free [TMDB API Read Access Token](https://www.themoviedb.org/settings/api)
+- Optional: a personal [FrameThrower API token](https://framethrower.ai/settings?tab=api) for **Mood / scene** discovery
 
 ## API credentials and marketplace releases
 
-CineWall deliberately ships without an API key. Every user supplies their own TMDB API Read Access Token, which is stored only in that user's desktop keyring. Never commit an API key or bearer token to the repository, manifest, screenshots, examples, or marketplace package.
+CineWall deliberately ships without API keys. Every user supplies their own TMDB API Read Access Token and, if desired, their own FrameThrower API token. Both are stored only in that user's desktop keyring. Never commit an API key or bearer token to the repository, manifest, screenshots, examples, or marketplace package.
 
 TMDB's developer API is for non-commercial use with attribution. CineWall displays TMDB's approved logo and required notice in its credits footer. A paid, ad-supported, or otherwise revenue-generating release requires a separate written commercial agreement with TMDB; it is not enabled by generating a different token in account settings.
 
@@ -78,6 +82,12 @@ Remove the token with:
 secret-tool clear service zen.cinewall credential tmdb-read-token
 ```
 
+Remove the optional FrameThrower token with:
+
+```bash
+secret-tool clear service zen.cinewall credential framethrower-api-token
+```
+
 ## Removal
 
 Disable and remove the plugin with:
@@ -92,7 +102,7 @@ Before uninstalling, use CineWall's confirmed **Delete all** action if you also 
 
 1. Open CineWall from the bar.
 2. Paste a TMDB API Read Access Token if one is not already stored.
-3. Search for a movie.
+3. Choose **Movie title** and search TMDB directly, or choose **Mood / scene**, add a personal FrameThrower token, and describe a visual reference.
 4. Choose **Download & set 4K**. This explicitly downloads every matching backdrop and sets the highest-rated one as the current background.
 5. Use **Set** on any downloaded image, or middle-click the bar icon to cycle backgrounds.
 6. Use the trash button beside one wallpaper to delete it, or the trash button in the header to delete all CineWall wallpapers. Both actions require confirmation.
@@ -106,6 +116,8 @@ omarchy plugin validate .
 ```
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+FrameThrower reference discovery is optional and credit-metered. FrameThrower does not supply the wallpaper downloads; CineWall uses its reference result only to identify a film and then requests qualifying artwork from TMDB.
 
 The TMDB logo in `assets/tmdb-short-blue.svg` is an official approved attribution asset and remains a TMDB trademark; it is not covered by CineWall's MIT license. Movie metadata and images remain subject to TMDB's terms and their respective owners' rights.
 

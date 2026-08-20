@@ -1,4 +1,4 @@
-// Movie search and display-aware 4K wallpaper picker.
+// Movie-title and visual-reference search with display-aware 4K wallpaper downloads.
 import QtQuick
 import QtQuick.Controls as QQC
 import Quickshell
@@ -16,6 +16,7 @@ BarWidget {
   property string deleteTargetTitle: ""
   property bool deleteAllRequested: false
   property bool deleteConfirmOpen: false
+  property bool discoveryMode: false
 
   function open() { popupOpen = true }
   function close() { popupOpen = false }
@@ -46,6 +47,17 @@ BarWidget {
   function posterUrl(path) {
     var value = String(path || "")
     return value ? "https://image.tmdb.org/t/p/w154" + value : ""
+  }
+  function resultImage(result) {
+    var localPreview = String(result && result.previewPath || "")
+    if (localPreview) return Util.fileUrl(localPreview)
+    var preview = String(result && result.previewUrl || "")
+    return posterUrl(result && result.posterPath) || preview
+  }
+  function runSearch() {
+    if (!root.wallpaperService) return
+    if (root.discoveryMode) root.wallpaperService.discover(searchField.text)
+    else root.wallpaperService.search(searchField.text)
   }
 
   implicitWidth: widgetButton.implicitWidth
@@ -78,7 +90,7 @@ BarWidget {
     id: searchTimer
     interval: 400
     repeat: false
-    onTriggered: if (root.wallpaperService) root.wallpaperService.search(searchField.text)
+    onTriggered: root.runSearch()
   }
 
   KeyboardPanel {
@@ -252,17 +264,102 @@ BarWidget {
 
               Text {
                 width: parent.width
-                text: "Only original backdrops at least 3840 px wide and close to your display aspect ratio are downloaded."
+                text: root.discoveryMode
+                  ? "FrameThrower finds films by mood, scene, lighting, or composition. TMDB then supplies display-matched 4K backdrops."
+                  : "Only original backdrops at least 3840 px wide and close to your display aspect ratio are downloaded."
                 color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.25)
                 font.family: Style.font.family
                 font.pixelSize: Style.font.bodySmall
                 wrapMode: Text.Wrap
               }
 
+              Row {
+                width: parent.width
+                spacing: Style.space(6)
+
+                Button {
+                  text: "Movie title"
+                  foreground: root.bar ? root.bar.foreground : Color.foreground
+                  bordered: !root.discoveryMode
+                  onClicked: {
+                    root.discoveryMode = false
+                    root.wallpaperService.searchResults = []
+                    searchTimer.restart()
+                  }
+                }
+
+                Button {
+                  text: "Mood / scene"
+                  foreground: root.bar ? root.bar.foreground : Color.foreground
+                  bordered: root.discoveryMode
+                  onClicked: {
+                    root.discoveryMode = true
+                    root.wallpaperService.searchResults = []
+                    searchTimer.restart()
+                  }
+                }
+              }
+
+              Column {
+                width: parent.width
+                spacing: Style.space(8)
+                visible: root.discoveryMode && root.wallpaperService && !root.wallpaperService.frameThrowerConfigured
+
+                Text {
+                  text: "Connect FrameThrower"
+                  color: root.bar ? root.bar.foreground : Color.foreground
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                }
+
+                Text {
+                  width: parent.width
+                  text: "FrameThrower discovery is optional and credit-metered. Your personal ft_ token stays in the desktop keyring."
+                  color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.25)
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.bodySmall
+                  wrapMode: Text.Wrap
+                }
+
+                TextField {
+                  id: frameThrowerTokenField
+                  width: parent.width
+                  password: true
+                  placeholderText: "FrameThrower API token (ft_…)"
+                  foreground: root.bar ? root.bar.foreground : Color.foreground
+                  onAccepted: saveFrameThrowerTokenButton.clicked()
+                }
+
+                Row {
+                  spacing: Style.space(6)
+
+                  Button {
+                    id: saveFrameThrowerTokenButton
+                    text: root.wallpaperService && root.wallpaperService.busy ? "Checking…" : "Save token"
+                    foreground: root.bar ? root.bar.foreground : Color.foreground
+                    bordered: true
+                    enabled: frameThrowerTokenField.text.trim().length >= 15 && root.wallpaperService && !root.wallpaperService.busy
+                    opacity: enabled ? 1 : 0.45
+                    onClicked: {
+                      root.wallpaperService.setFrameThrowerToken(frameThrowerTokenField.text)
+                      frameThrowerTokenField.text = ""
+                    }
+                  }
+
+                  Button {
+                    text: "Create token ↗"
+                    foreground: root.bar ? root.bar.foreground : Color.foreground
+                    onClicked: Quickshell.execDetached(["xdg-open", "https://framethrower.ai/settings?tab=api"])
+                  }
+                }
+              }
+
               TextField {
                 id: searchField
                 width: parent.width
-                placeholderText: "Search for a movie…"
+                visible: !root.discoveryMode || (root.wallpaperService && root.wallpaperService.frameThrowerConfigured)
+                placeholderText: root.discoveryMode ? "Describe a mood or scene…" : "Search for a movie…"
                 foreground: root.bar ? root.bar.foreground : Color.foreground
                 enabled: root.wallpaperService && !root.wallpaperService.downloading
                 onTextChanged: searchTimer.restart()
@@ -350,7 +447,7 @@ BarWidget {
                       Image {
                         width: Style.space(38)
                         height: parent.height
-                        source: root.posterUrl(resultRow.modelData.posterPath)
+                        source: root.resultImage(resultRow.modelData)
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                       }
@@ -370,10 +467,15 @@ BarWidget {
                         }
 
                         Text {
-                          text: resultRow.modelData.releaseDate ? resultRow.modelData.releaseDate.slice(0, 4) : "Year unknown"
+                          width: parent.width
+                          text: resultRow.modelData.provider === "framethrower"
+                            ? (resultRow.modelData.releaseDate || "Year unknown")
+                              + (resultRow.modelData.director ? " · " + resultRow.modelData.director : "")
+                            : (resultRow.modelData.releaseDate ? resultRow.modelData.releaseDate.slice(0, 4) : "Year unknown")
                           color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.4)
                           font.family: Style.font.family
                           font.pixelSize: Style.font.caption
+                          elide: Text.ElideRight
                         }
                       }
 
@@ -385,7 +487,11 @@ BarWidget {
                         bordered: true
                         enabled: root.wallpaperService && !root.wallpaperService.busy
                         opacity: enabled ? 1 : 0.45
-                        onClicked: root.wallpaperService.downloadMovie(resultRow.modelData.id)
+                        onClicked: {
+                          if (resultRow.modelData.provider === "framethrower")
+                            root.wallpaperService.downloadDiscovery(resultRow.modelData.title, resultRow.modelData.year, resultRow.modelData.tmdbId)
+                          else root.wallpaperService.downloadMovie(resultRow.modelData.id)
+                        }
                       }
                     }
                   }
@@ -393,7 +499,7 @@ BarWidget {
 
                 Text {
                   visible: root.wallpaperService && !root.wallpaperService.searching && root.wallpaperService.searchResults.length === 0
-                  text: "No movies found"
+                  text: root.discoveryMode ? "No matching films found" : "No movies found"
                   color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.4)
                   font.family: Style.font.family
                   font.pixelSize: Style.font.bodySmall
@@ -522,6 +628,16 @@ BarWidget {
         Text {
           width: parent.width
           text: "This product uses the TMDB API but is not endorsed or certified by TMDB."
+          color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.5)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+          horizontalAlignment: Text.AlignHCenter
+        }
+
+        Text {
+          width: parent.width
+          visible: root.discoveryMode
+          text: "Reference discovery by FrameThrower · images downloaded from TMDB"
           color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.5)
           font.family: Style.font.family
           font.pixelSize: Style.font.caption

@@ -1,4 +1,4 @@
-// Shared singleton: TMDB search, 4K wallpaper downloads, and Omarchy integration.
+// Shared singleton: FrameThrower discovery, TMDB 4K downloads, and Omarchy integration.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -10,6 +10,7 @@ Item {
   property var manifest: null
   property bool ready: false
   property bool configured: false
+  property bool frameThrowerConfigured: false
   property bool busy: false
   property string activeOperation: ""
   property string errorText: ""
@@ -32,8 +33,8 @@ Item {
 
   readonly property string pluginDir: manifest && manifest.__sourceDir ? String(manifest.__sourceDir) : ""
   readonly property string workerPath: pluginDir ? pluginDir + "/scripts/cinewall.mjs" : ""
-  readonly property bool searching: activeOperation === "search"
-  readonly property bool downloading: activeOperation === "download"
+  readonly property bool searching: activeOperation === "search" || activeOperation === "discover"
+  readonly property bool downloading: activeOperation === "download" || activeOperation === "download-discovery"
   readonly property real downloadProgress: downloadTotal > 0
     ? Math.max(0, Math.min(1, downloadCompleted / downloadTotal)) : 0
 
@@ -51,13 +52,14 @@ Item {
     }
     errorText = ""
     if (payload.configured !== undefined) configured = payload.configured === true
+    if (payload.frameThrowerConfigured !== undefined) frameThrowerConfigured = payload.frameThrowerConfigured === true
     if (payload.language !== undefined) language = String(payload.language || "en-US")
     if (payload.display !== undefined) display = payload.display
     if (Array.isArray(payload.displays)) displays = payload.displays
     if (Array.isArray(payload.wallpapers)) wallpapers = payload.wallpapers
     if (payload.lastMovie !== undefined) lastMovie = payload.lastMovie
     if (payload.lastDownloadedAt !== undefined) lastDownloadedAt = String(payload.lastDownloadedAt || "")
-    if (payload.operation === "search" && Array.isArray(payload.results)) searchResults = payload.results
+    if ((payload.operation === "search" || payload.operation === "discover") && Array.isArray(payload.results)) searchResults = payload.results
     if (payload.operation === "token-clear") searchResults = []
     ready = true
   }
@@ -85,8 +87,12 @@ Item {
   function enqueue(operation, args, input) {
     var request = { operation: String(operation), args: args || [], input: String(input || "") }
     var next = operationQueue.slice()
-    if (request.operation === "search" || request.operation === "status" || request.operation === "language") {
-      next = next.filter(function(item) { return item.operation !== request.operation })
+    if (request.operation === "search" || request.operation === "discover" || request.operation === "status" || request.operation === "language") {
+      next = next.filter(function(item) {
+        if (request.operation === "search" || request.operation === "discover")
+          return item.operation !== "search" && item.operation !== "discover"
+        return item.operation !== request.operation
+      })
     }
     next.push(request)
     operationQueue = next
@@ -101,7 +107,7 @@ Item {
     activeOperation = currentRequest.operation
     currentInput = currentRequest.input
     currentRequestReceivedResponse = false
-    if (currentRequest.operation === "download") {
+    if (currentRequest.operation === "download" || currentRequest.operation === "download-discovery") {
       downloadCompleted = 0
       downloadTotal = 0
       downloadMovieTitle = ""
@@ -130,13 +136,19 @@ Item {
   function load() { enqueue("status", [], "") }
   function setToken(token) { enqueue("token-set", [], String(token || "").trim()) }
   function clearToken() { enqueue("token-clear", [], "") }
+  function setFrameThrowerToken(token) { enqueue("framethrower-token-set", [], String(token || "").trim()) }
+  function clearFrameThrowerToken() { enqueue("framethrower-token-clear", [], "") }
   function search(query) { enqueue("search", [String(query || "").trim()], "") }
+  function discover(query) { enqueue("discover", [String(query || "").trim()], "") }
   function setLanguage(value) {
     var clean = String(value || "en-US").trim()
     if (ready && language === clean) return
     enqueue("language", [clean], "")
   }
   function downloadMovie(movieId) { if (!downloading) enqueue("download", [Number(movieId)], "") }
+  function downloadDiscovery(title, year, tmdbId) {
+    if (!downloading) enqueue("download-discovery", [String(title || ""), Number(year) || 0, Number(tmdbId) || 0], "")
+  }
   function setWallpaper(fileName) { enqueue("set", [String(fileName || "")], "") }
   function deleteWallpaper(fileName) { enqueue("delete", [String(fileName || "")], "") }
   function deleteAllWallpapers() { enqueue("delete-all", [], "") }
@@ -167,6 +179,7 @@ Item {
       return JSON.stringify({
         ready: root.ready,
         configured: root.configured,
+        frameThrowerConfigured: root.frameThrowerConfigured,
         display: root.display ? root.display.width + "x" + root.display.height : "",
         wallpapers: root.wallpapers.length,
         busy: root.busy,
