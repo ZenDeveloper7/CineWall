@@ -13,7 +13,6 @@ BarWidget {
   readonly property bool opened: popupOpen
   property bool popupOpen: false
   property string deleteTargetFileName: ""
-  property string deleteTargetTitle: ""
   property bool deleteAllRequested: false
   property bool deleteConfirmOpen: false
   property bool discoveryMode: false
@@ -22,15 +21,13 @@ BarWidget {
   function close() { popupOpen = false }
   function closeForPopoutSwitch() { close() }
   function toggle() { popupOpen ? close() : open() }
-  function requestDelete(fileName, title) {
+  function requestDelete(fileName) {
     deleteTargetFileName = String(fileName || "")
-    deleteTargetTitle = String(title || "wallpaper")
     deleteAllRequested = false
     deleteConfirmOpen = true
   }
   function requestDeleteAll() {
     deleteTargetFileName = ""
-    deleteTargetTitle = ""
     deleteAllRequested = true
     deleteConfirmOpen = true
   }
@@ -122,6 +119,7 @@ BarWidget {
             width: parent.width - nextButton.width - folderButton.width - deleteAllButton.width - parent.spacing * 3
 
             Text {
+              textFormat: Text.PlainText
               text: "CineWall"
               color: root.bar ? root.bar.foreground : Color.foreground
               font.family: Style.font.family
@@ -130,6 +128,7 @@ BarWidget {
             }
 
             Text {
+              textFormat: Text.PlainText
               width: parent.width
               text: root.wallpaperService ? root.wallpaperService.displayLabel() : "Detecting display…"
               color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.35)
@@ -171,6 +170,7 @@ BarWidget {
         }
 
         Text {
+          textFormat: Text.PlainText
           width: parent.width
           visible: root.wallpaperService && root.wallpaperService.errorText !== ""
           text: root.wallpaperService ? root.wallpaperService.errorText : ""
@@ -206,6 +206,7 @@ BarWidget {
               visible: root.wallpaperService && !root.wallpaperService.configured
 
               Text {
+                textFormat: Text.PlainText
                 text: "Connect TMDB"
                 color: root.bar ? root.bar.foreground : Color.foreground
                 font.family: Style.font.family
@@ -214,6 +215,7 @@ BarWidget {
               }
 
               Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 text: "Paste a TMDB API Read Access Token. It stays in your desktop keyring."
                 color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.25)
@@ -263,6 +265,7 @@ BarWidget {
               visible: root.wallpaperService && root.wallpaperService.configured
 
               Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 text: root.discoveryMode
                   ? "FrameThrower finds films by mood, scene, lighting, or composition. TMDB then supplies display-matched 4K backdrops."
@@ -306,6 +309,7 @@ BarWidget {
                 visible: root.discoveryMode && root.wallpaperService && !root.wallpaperService.frameThrowerConfigured
 
                 Text {
+                  textFormat: Text.PlainText
                   text: "Connect FrameThrower"
                   color: root.bar ? root.bar.foreground : Color.foreground
                   font.family: Style.font.family
@@ -314,6 +318,7 @@ BarWidget {
                 }
 
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   text: "FrameThrower discovery is optional and credit-metered. Your personal ft_ token stays in the desktop keyring."
                   color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.25)
@@ -372,6 +377,7 @@ BarWidget {
                 spacing: Style.space(5)
 
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   text: root.wallpaperService && root.wallpaperService.downloadTotal > 0
                     ? "Downloading " + root.wallpaperService.downloadMovieTitle + " · "
@@ -404,6 +410,7 @@ BarWidget {
                 }
 
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   visible: root.wallpaperService && root.wallpaperService.downloadTotal > 0
                   text: Math.round((root.wallpaperService ? root.wallpaperService.downloadProgress : 0) * 100) + "%"
@@ -420,6 +427,7 @@ BarWidget {
                 visible: searchField.text.trim().length >= 2
 
                 Text {
+                  textFormat: Text.PlainText
                   text: root.wallpaperService && root.wallpaperService.searching ? "Searching…" : "SEARCH RESULTS"
                   color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.2)
                   font.family: Style.font.family
@@ -457,6 +465,7 @@ BarWidget {
                         anchors.verticalCenter: parent.verticalCenter
 
                         Text {
+                          textFormat: Text.PlainText
                           width: parent.width
                           text: resultRow.modelData.title
                           color: root.bar ? root.bar.foreground : Color.foreground
@@ -467,6 +476,7 @@ BarWidget {
                         }
 
                         Text {
+                          textFormat: Text.PlainText
                           width: parent.width
                           text: resultRow.modelData.provider === "framethrower"
                             ? (resultRow.modelData.releaseDate || "Year unknown")
@@ -498,6 +508,7 @@ BarWidget {
                 }
 
                 Text {
+                  textFormat: Text.PlainText
                   visible: root.wallpaperService && !root.wallpaperService.searching && root.wallpaperService.searchResults.length === 0
                   text: root.discoveryMode ? "No matching films found" : "No movies found"
                   color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.4)
@@ -507,6 +518,7 @@ BarWidget {
               }
 
               Text {
+                textFormat: Text.PlainText
                 visible: root.wallpaperService && root.wallpaperService.lastMovie
                 width: parent.width
                 text: root.wallpaperService && root.wallpaperService.lastMovie
@@ -519,6 +531,7 @@ BarWidget {
               }
 
               Text {
+                textFormat: Text.PlainText
                 visible: root.wallpaperService && root.wallpaperService.wallpapers.length > 0
                 text: "DOWNLOADED WALLPAPERS"
                 color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.2)
@@ -558,6 +571,7 @@ BarWidget {
                       anchors.verticalCenter: parent.verticalCenter
 
                       Text {
+                        textFormat: Text.PlainText
                         width: parent.width
                         text: wallpaperRow.modelData.movieTitle
                         color: root.bar ? root.bar.foreground : Color.foreground
@@ -568,6 +582,7 @@ BarWidget {
                       }
 
                       Text {
+                        textFormat: Text.PlainText
                         text: wallpaperRow.modelData.width + "×" + wallpaperRow.modelData.height
                         color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.4)
                         font.family: Style.font.family
@@ -591,7 +606,7 @@ BarWidget {
                       foreground: Color.urgent
                       enabled: root.wallpaperService && !root.wallpaperService.busy
                       opacity: enabled ? 1 : 0.45
-                      onClicked: root.requestDelete(wallpaperRow.modelData.fileName, wallpaperRow.modelData.movieTitle)
+                      onClicked: root.requestDelete(wallpaperRow.modelData.fileName)
                     }
                   }
                 }
@@ -601,6 +616,7 @@ BarWidget {
         }
 
         Text {
+          textFormat: Text.PlainText
           anchors.centerIn: parent
           visible: !root.wallpaperService || !root.wallpaperService.ready
           text: "Loading CineWall…"
@@ -626,6 +642,7 @@ BarWidget {
         }
 
         Text {
+          textFormat: Text.PlainText
           width: parent.width
           text: "This product uses the TMDB API but is not endorsed or certified by TMDB."
           color: Qt.darker(root.bar ? root.bar.foreground : Color.foreground, 1.5)
@@ -635,6 +652,7 @@ BarWidget {
         }
 
         Text {
+          textFormat: Text.PlainText
           width: parent.width
           visible: root.discoveryMode
           text: "Reference discovery by FrameThrower · images downloaded from TMDB"
@@ -652,7 +670,7 @@ BarWidget {
         z: 10
         message: root.deleteAllRequested
           ? "Delete all downloaded CineWall wallpapers? This cannot be undone."
-          : "Delete the downloaded wallpaper for " + root.deleteTargetTitle + "? This cannot be undone."
+          : "Delete this downloaded CineWall wallpaper? This cannot be undone."
         confirmText: "Delete"
         background: root.bar ? root.bar.background : Color.background
         foreground: root.bar ? root.bar.foreground : Color.foreground

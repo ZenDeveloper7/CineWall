@@ -23,6 +23,13 @@ import {
   wallpaperFileName
 } from "../scripts/cinewall.mjs";
 
+test("every QML Text item explicitly renders plain text", () => {
+  const source = fs.readFileSync(new URL("../BarWidget.qml", import.meta.url), "utf8");
+  const textItems = source.match(/^\s*Text \{/gm) || [];
+  assert.ok(textItems.length > 0);
+  assert.doesNotMatch(source, /Text \{\n(?!\s*textFormat: Text\.PlainText)/);
+});
+
 test("FrameThrower frames collapse to distinct film discovery results", () => {
   const results = normalizeFrameThrowerResults({ data: [
     {
