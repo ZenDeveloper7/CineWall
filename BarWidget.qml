@@ -43,13 +43,12 @@ BarWidget {
   }
   function posterUrl(path) {
     var value = String(path || "")
-    return value ? "https://image.tmdb.org/t/p/w154" + value : ""
+    return /^\/[A-Za-z0-9._-]+$/.test(value) ? "https://image.tmdb.org/t/p/w154" + value : ""
   }
   function resultImage(result) {
     var localPreview = String(result && result.previewPath || "")
     if (localPreview) return Util.fileUrl(localPreview)
-    var preview = String(result && result.previewUrl || "")
-    return posterUrl(result && result.posterPath) || preview
+    return posterUrl(result && result.posterPath)
   }
   function runSearch() {
     if (!root.wallpaperService) return

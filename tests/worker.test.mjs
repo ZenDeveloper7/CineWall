@@ -11,12 +11,17 @@ import {
   chooseTmdbMovie,
   deleteOwnedWallpaper,
   downloadIsExpired,
+  fetchWithoutRedirects,
+  isSafeRasterImageType,
   isOwnedWallpaper,
   normalizeDisplays,
   normalizeFrameThrowerResults,
   normalizeState,
   progressPayload,
+  publicFrameThrowerResult,
+  readResponseBytes,
   readStdinLine,
+  requireKeyringSuccess,
   safeFrameThrowerPreviewUrl,
   selectBackdrops,
   targetDisplay,
@@ -28,6 +33,13 @@ test("every QML Text item explicitly renders plain text", () => {
   const textItems = source.match(/^\s*Text \{/gm) || [];
   assert.ok(textItems.length > 0);
   assert.doesNotMatch(source, /Text \{\n(?!\s*textFormat: Text\.PlainText)/);
+});
+
+test("QML never falls back to a provider-controlled remote preview URL", () => {
+  const source = fs.readFileSync(new URL("../BarWidget.qml", import.meta.url), "utf8");
+  const resultImage = source.slice(source.indexOf("function resultImage"), source.indexOf("function runSearch"));
+  assert.doesNotMatch(resultImage, /previewUrl/);
+  assert.match(resultImage, /Util\.fileUrl\(localPreview\)/);
 });
 
 test("FrameThrower frames collapse to distinct film discovery results", () => {
@@ -71,6 +83,51 @@ test("FrameThrower preview downloads are restricted to approved HTTPS hosts", ()
   assert.equal(safeFrameThrowerPreviewUrl("https://cdn.framethrower.ai/a.webp").hostname, "cdn.framethrower.ai");
   assert.equal(safeFrameThrowerPreviewUrl("http://frames.shotspot.pro/a.webp"), null);
   assert.equal(safeFrameThrowerPreviewUrl("https://example.com/a.webp"), null);
+  assert.equal(safeFrameThrowerPreviewUrl("https://user@frames.shotspot.pro/a.webp"), null);
+  assert.equal(safeFrameThrowerPreviewUrl("https://frames.shotspot.pro:8443/a.webp"), null);
+});
+
+test("provider URLs are removed before results reach QML", () => {
+  assert.deepEqual(publicFrameThrowerResult({
+    title: "Arrival",
+    previewPath: "/tmp/preview.jpg",
+    previewUrl: "https://frames.shotspot.pro/a.webp",
+    deepLink: "https://framethrower.ai/frame/a"
+  }), { title: "Arrival", previewPath: "/tmp/preview.jpg" });
+});
+
+test("all HTTP requests reject redirects", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestOptions;
+  globalThis.fetch = async (_url, options) => {
+    requestOptions = options;
+    return new Response("ok", { status: 200 });
+  };
+  try {
+    await fetchWithoutRedirects("https://example.test/image", { headers: { Accept: "image/webp" } });
+    assert.equal(requestOptions.redirect, "error");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("image response streaming enforces limits before buffering completes", async () => {
+  assert.deepEqual(await readResponseBytes(new Response(new Uint8Array([1, 2, 3])), 3, "too large"), Buffer.from([1, 2, 3]));
+  await assert.rejects(readResponseBytes(new Response(new Uint8Array([1, 2, 3, 4])), 3, "too large"), /too large/);
+  await assert.rejects(readResponseBytes(new Response(null), 3, "too large"), /did not contain a body/);
+});
+
+test("only supported raster image media types are accepted", () => {
+  assert.equal(isSafeRasterImageType("image/jpeg; charset=binary"), true);
+  assert.equal(isSafeRasterImageType("image/webp"), true);
+  assert.equal(isSafeRasterImageType("image/svg+xml"), false);
+  assert.equal(isSafeRasterImageType("text/html"), false);
+});
+
+test("failed keyring mutations are never treated as successful", () => {
+  assert.doesNotThrow(() => requireKeyringSuccess({ status: 0 }, "fallback"));
+  assert.throws(() => requireKeyringSuccess({ status: 1, stderr: "keyring locked" }, "fallback"), /keyring locked/);
+  assert.throws(() => requireKeyringSuccess({ status: null, error: { code: "ENOENT" } }, "fallback"), /secret-tool is required/);
 });
 
 test("credential input survives stdin closing after the first line", async () => {

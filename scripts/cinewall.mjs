@@ -27,6 +27,7 @@ const MAX_IMAGE_BYTES = 80 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
 const PREVIEW_CACHE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CACHE_AGE_MS = 180 * 24 * 60 * 60 * 1000;
+const SAFE_RASTER_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/avif"]);
 
 function defaultState() {
   return {
@@ -148,8 +149,14 @@ function keyring(args, input = undefined) {
   return spawnSync("secret-tool", args, {
     input,
     encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"]
+    stdio: ["pipe", "pipe", "pipe"],
+    timeout: 5000
   });
+}
+
+function requireKeyringSuccess(result, fallbackMessage) {
+  if (result.error?.code === "ENOENT") throw new Error("secret-tool is required but is not installed");
+  if (result.status !== 0) throw new Error(String(result.stderr || fallbackMessage).trim());
 }
 
 function getKeyringSecret(attributes) {
@@ -160,13 +167,43 @@ function getKeyringSecret(attributes) {
 
 function storeKeyringSecret(label, attributes, value) {
   const result = keyring(["store", `--label=${label}`, ...attributes], `${value}\n`);
-  if (result.error?.code === "ENOENT") throw new Error("secret-tool is required but is not installed");
-  if (result.status !== 0) throw new Error(String(result.stderr || "Could not save the API token").trim());
+  requireKeyringSuccess(result, "Could not save the API token");
 }
 
 function clearKeyringSecret(attributes) {
   const result = keyring(["clear", ...attributes]);
-  if (result.error?.code === "ENOENT") throw new Error("secret-tool is required but is not installed");
+  requireKeyringSuccess(result, "Could not remove the API token from the keyring");
+}
+
+function fetchWithoutRedirects(url, options = {}) {
+  return fetch(url, { ...options, redirect: "error" });
+}
+
+function isSafeRasterImageType(value) {
+  return SAFE_RASTER_IMAGE_TYPES.has(String(value || "").split(";", 1)[0].trim().toLowerCase());
+}
+
+async function readResponseBytes(response, maximumBytes, sizeError) {
+  if (!response.body) throw new Error("Image response did not contain a body");
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maximumBytes) {
+        await reader.cancel();
+        throw new Error(sizeError);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (total === 0) throw new Error("Image has an invalid file size");
+  return Buffer.concat(chunks, total);
 }
 
 const getTmdbToken = () => getKeyringSecret(TMDB_KEYRING_ATTRIBUTES);
@@ -192,7 +229,7 @@ async function apiRequest(endpoint, params = {}, suppliedToken = "") {
   }
   let response;
   try {
-    response = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+    response = await fetchWithoutRedirects(url, { headers, signal: AbortSignal.timeout(15000) });
   } catch (error) {
     if (error?.name === "TimeoutError") throw new Error("TMDB took too long to respond");
     throw new Error("Could not reach TMDB");
@@ -228,7 +265,7 @@ async function frameThrowerRequest(endpoint, options = {}, suppliedToken = "") {
   }
   let response;
   try {
-    response = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(20000) });
+    response = await fetchWithoutRedirects(url, { method, headers, body, signal: AbortSignal.timeout(20000) });
   } catch (error) {
     if (error?.name === "TimeoutError") throw new Error("FrameThrower took too long to respond");
     throw new Error("Could not reach FrameThrower");
@@ -278,8 +315,14 @@ function safeFrameThrowerPreviewUrl(value) {
   try { url = new URL(String(value || "")); }
   catch (_) { return null; }
   const host = url.hostname.toLowerCase();
-  if (url.protocol !== "https:" || (host !== "frames.shotspot.pro" && !host.endsWith(".framethrower.ai"))) return null;
+  if (url.protocol !== "https:" || url.username || url.password || url.port
+    || (host !== "frames.shotspot.pro" && !host.endsWith(".framethrower.ai"))) return null;
   return url;
+}
+
+function publicFrameThrowerResult(result) {
+  const { previewUrl: _previewUrl, deepLink: _deepLink, ...safeResult } = result;
+  return safeResult;
 }
 
 function purgePreviewCache(now = Date.now()) {
@@ -305,13 +348,14 @@ async function cacheFrameThrowerPreview(value) {
   } catch (_) {}
   if (spawnSync("magick", ["-version"], { stdio: "ignore" }).status !== 0) return "";
   let response;
-  try { response = await fetch(url, { signal: AbortSignal.timeout(15000) }); }
+  try { response = await fetchWithoutRedirects(url, { signal: AbortSignal.timeout(15000) }); }
   catch (_) { return ""; }
-  if (!response.ok || !String(response.headers.get("content-type") || "").startsWith("image/")) return "";
+  if (!response.ok || !isSafeRasterImageType(response.headers.get("content-type"))) return "";
   const declaredSize = Number(response.headers.get("content-length")) || 0;
   if (declaredSize > MAX_PREVIEW_BYTES) return "";
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (!bytes.length || bytes.length > MAX_PREVIEW_BYTES) return "";
+  let bytes;
+  try { bytes = await readResponseBytes(response, MAX_PREVIEW_BYTES, "Preview is larger than the safe download limit"); }
+  catch (_) { return ""; }
   fs.mkdirSync(PREVIEW_CACHE_DIR, { recursive: true, mode: 0o700 });
   const input = path.join(PREVIEW_CACHE_DIR, `.${fileName}.${process.pid}.webp`);
   const output = path.join(PREVIEW_CACHE_DIR, `.${fileName}.${process.pid}.jpg`);
@@ -443,18 +487,16 @@ function emitProgress(completed, total, movieTitle, fileName = "", status = "dow
 
 async function downloadImage(url, destination) {
   let response;
-  try { response = await fetch(url, { signal: AbortSignal.timeout(60000) }); }
+  try { response = await fetchWithoutRedirects(url, { signal: AbortSignal.timeout(60000) }); }
   catch (error) {
     if (error?.name === "TimeoutError") throw new Error("Image download timed out");
     throw new Error("Could not download image");
   }
   if (!response.ok) throw new Error(`Image download failed (${response.status})`);
-  const contentType = String(response.headers.get("content-type") || "");
-  if (!contentType.startsWith("image/")) throw new Error("TMDB returned a non-image file");
+  if (!isSafeRasterImageType(response.headers.get("content-type"))) throw new Error("TMDB returned an unsupported image type");
   const declaredSize = Number(response.headers.get("content-length")) || 0;
   if (declaredSize > MAX_IMAGE_BYTES) throw new Error("Image is larger than the safe download limit");
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES) throw new Error("Image has an invalid file size");
+  const bytes = await readResponseBytes(response, MAX_IMAGE_BYTES, "Image is larger than the safe download limit");
   const temporary = `${destination}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, bytes, { mode: 0o644 });
   fs.renameSync(temporary, destination);
@@ -531,8 +573,9 @@ async function operationDiscover(query) {
     body: { query: text, limit: 20, mode: "hybrid" }
   });
   purgePreviewCache();
-  const results = normalizeFrameThrowerResults(payload);
-  await Promise.all(results.map(async result => { result.previewPath = await cacheFrameThrowerPreview(result.previewUrl); }));
+  const internalResults = normalizeFrameThrowerResults(payload);
+  await Promise.all(internalResults.map(async result => { result.previewPath = await cacheFrameThrowerPreview(result.previewUrl); }));
+  const results = internalResults.map(publicFrameThrowerResult);
   return { ...publicState(state, Boolean(getTmdbToken()), displayInfo, true), results };
 }
 
@@ -716,7 +759,12 @@ export {
   isOwnedWallpaper,
   chooseTmdbMovie,
   normalizeFrameThrowerResults,
+  publicFrameThrowerResult,
   safeFrameThrowerPreviewUrl,
+  fetchWithoutRedirects,
+  isSafeRasterImageType,
+  readResponseBytes,
+  requireKeyringSuccess,
   normalizeDisplays,
   normalizeState,
   progressPayload,

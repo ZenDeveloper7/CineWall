@@ -12,6 +12,8 @@ This product uses the TMDB API but is not endorsed or certified by TMDB. The plu
 
 FrameThrower is used only for optional reference discovery. CineWall displays its reduced-resolution reference thumbnails in search results, links the chosen reference back to its film identity, and obtains wallpaper files from TMDB—not FrameThrower. FrameThrower calls are credit-metered and governed by its Terms of Service and Intended Use Policy.
 
+Remote preview URLs never reach QML. CineWall accepts previews only from approved HTTPS FrameThrower hosts, rejects redirects, enforces media-type and byte limits, converts the result into a local user-only cache file, and displays only that local file.
+
 ## Screenshots
 
 ### Search and download
