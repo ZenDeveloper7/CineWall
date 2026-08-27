@@ -7,22 +7,32 @@ import test from "node:test";
 
 import {
   FOUR_K_WIDTH,
+  MAX_BACKDROPS,
   MAX_CACHE_AGE_MS,
+  MAX_JSON_RESPONSE_BYTES,
+  MAX_STDIN_BYTES,
+  apiRequest,
   chooseTmdbMovie,
   deleteOwnedWallpaper,
   downloadIsExpired,
   fetchWithoutRedirects,
+  frameThrowerRequest,
   isSafeRasterImageType,
   isOwnedWallpaper,
+  isRegularOwnedWallpaper,
   normalizeDisplays,
   normalizeFrameThrowerResults,
   normalizeState,
   progressPayload,
   publicFrameThrowerResult,
+  publicTmdbResult,
+  rasterSignatureType,
   readResponseBytes,
+  readJsonResponse,
   readStdinLine,
   requireKeyringSuccess,
   safeFrameThrowerPreviewUrl,
+  safeTmdbPosterUrl,
   selectBackdrops,
   targetDisplay,
   wallpaperFileName
@@ -35,10 +45,11 @@ test("every QML Text item explicitly renders plain text", () => {
   assert.doesNotMatch(source, /Text \{\n(?!\s*textFormat: Text\.PlainText)/);
 });
 
-test("QML never falls back to a provider-controlled remote preview URL", () => {
+test("QML only displays locally cached provider previews", () => {
   const source = fs.readFileSync(new URL("../BarWidget.qml", import.meta.url), "utf8");
   const resultImage = source.slice(source.indexOf("function resultImage"), source.indexOf("function runSearch"));
   assert.doesNotMatch(resultImage, /previewUrl/);
+  assert.doesNotMatch(resultImage, /posterUrl|posterPath|https?:/);
   assert.match(resultImage, /Util\.fileUrl\(localPreview\)/);
 });
 
@@ -87,6 +98,13 @@ test("FrameThrower preview downloads are restricted to approved HTTPS hosts", ()
   assert.equal(safeFrameThrowerPreviewUrl("https://frames.shotspot.pro:8443/a.webp"), null);
 });
 
+test("TMDB poster downloads are restricted to the fixed HTTPS image host", () => {
+  assert.equal(safeTmdbPosterUrl("/safe.jpg").href, "https://image.tmdb.org/t/p/w154/safe.jpg");
+  assert.equal(safeTmdbPosterUrl("https://example.com/a.jpg"), null);
+  assert.equal(safeTmdbPosterUrl("/../../private.jpg"), null);
+  assert.equal(safeTmdbPosterUrl("//example.com/a.jpg"), null);
+});
+
 test("provider URLs are removed before results reach QML", () => {
   assert.deepEqual(publicFrameThrowerResult({
     title: "Arrival",
@@ -94,6 +112,11 @@ test("provider URLs are removed before results reach QML", () => {
     previewUrl: "https://frames.shotspot.pro/a.webp",
     deepLink: "https://framethrower.ai/frame/a"
   }), { title: "Arrival", previewPath: "/tmp/preview.jpg" });
+  assert.deepEqual(publicTmdbResult({
+    title: "Arrival",
+    previewPath: "/tmp/poster.jpg",
+    posterPath: "/remote.jpg"
+  }), { title: "Arrival", previewPath: "/tmp/poster.jpg" });
 });
 
 test("all HTTP requests reject redirects", async () => {
@@ -117,11 +140,62 @@ test("image response streaming enforces limits before buffering completes", asyn
   await assert.rejects(readResponseBytes(new Response(null), 3, "too large"), /did not contain a body/);
 });
 
+test("provider JSON rejects an oversized declared Content-Length before parsing", async () => {
+  const response = new Response('{"ok":true}', {
+    status: 200,
+    headers: { "Content-Length": String(MAX_JSON_RESPONSE_BYTES + 1) }
+  });
+  await assert.rejects(readJsonResponse(response, "Provider"), /response is too large/);
+});
+
+test("provider JSON is bounded while streaming without trusting Content-Length", async () => {
+  for (const declaredLength of [undefined, "1"]) {
+    const headers = {};
+    if (declaredLength !== undefined) headers["Content-Length"] = declaredLength;
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.from('{"data":"'));
+        controller.enqueue(Buffer.alloc(MAX_JSON_RESPONSE_BYTES, 120));
+        controller.enqueue(Buffer.from('"}'));
+        controller.close();
+      }
+    }), { status: 200, headers });
+    await assert.rejects(readJsonResponse(response, "Provider"), /response is too large/);
+  }
+});
+
+test("TMDB and FrameThrower clients use bounded JSON parsing", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.from('{"data":"'));
+      controller.enqueue(Buffer.alloc(MAX_JSON_RESPONSE_BYTES, 120));
+      controller.close();
+    }
+  }), { status: 200 });
+  try {
+    await assert.rejects(apiRequest("/configuration", {}, "token-value-long-enough"), /TMDB response is too large/);
+    await assert.rejects(frameThrowerRequest("/suggest", {}, "ft_test_token_value"), /FrameThrower response is too large/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("provider JSON must be a non-empty object", async () => {
+  for (const body of ["null", "[]", "not-json", ""]) {
+    await assert.rejects(readJsonResponse(new Response(body, { status: 200 }), "Provider"), /unreadable response/);
+  }
+  assert.deepEqual(await readJsonResponse(new Response('{"ok":true}', { status: 200 }), "Provider"), { ok: true });
+});
+
 test("only supported raster image media types are accepted", () => {
   assert.equal(isSafeRasterImageType("image/jpeg; charset=binary"), true);
   assert.equal(isSafeRasterImageType("image/webp"), true);
   assert.equal(isSafeRasterImageType("image/svg+xml"), false);
   assert.equal(isSafeRasterImageType("text/html"), false);
+  assert.equal(rasterSignatureType(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])), "image/jpeg");
+  assert.equal(rasterSignatureType(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])), "image/png");
+  assert.equal(rasterSignatureType(Buffer.from("<svg></svg>")), "");
 });
 
 test("failed keyring mutations are never treated as successful", () => {
@@ -133,6 +207,7 @@ test("failed keyring mutations are never treated as successful", () => {
 test("credential input survives stdin closing after the first line", async () => {
   const token = "0123456789abcdef0123456789abcdef";
   assert.equal(await readStdinLine(Readable.from([`${token}\n`])), token);
+  await assert.rejects(readStdinLine(Readable.from([Buffer.alloc(MAX_STDIN_BYTES + 1)])), /input is too large/);
 });
 
 test("download progress payload is bounded and machine-readable", () => {
@@ -166,13 +241,24 @@ test("wallpaper deletion is limited to CineWall-owned regular files", t => {
   fs.writeFileSync(filePath, "image");
   const owned = { fileName, path: filePath };
   assert.equal(isOwnedWallpaper(owned, configHome), true);
+  assert.equal(isRegularOwnedWallpaper(owned, configHome), true);
   assert.equal(deleteOwnedWallpaper(owned, configHome), true);
   assert.equal(fs.existsSync(filePath), false);
   assert.equal(deleteOwnedWallpaper(owned, configHome), false);
 
   const outside = { fileName, path: path.join(configHome, fileName) };
   assert.equal(isOwnedWallpaper(outside, configHome), false);
+  assert.equal(isRegularOwnedWallpaper(outside, configHome), false);
   assert.throws(() => deleteOwnedWallpaper(outside, configHome), /only delete wallpapers that it created/);
+
+  const target = path.join(backgroundDir, "target.jpg");
+  const linkName = "tmdb-550-link.jpg";
+  const linkPath = path.join(backgroundDir, linkName);
+  fs.writeFileSync(target, "image");
+  fs.symlinkSync(target, linkPath);
+  assert.equal(isOwnedWallpaper({ fileName: linkName, path: linkPath }, configHome), true);
+  assert.equal(isRegularOwnedWallpaper({ fileName: linkName, path: linkPath }, configHome), false);
+  assert.throws(() => deleteOwnedWallpaper({ fileName: linkName, path: linkPath }, configHome), /will not delete links/);
 });
 
 test("display detection ignores inactive outputs and handles rotation", () => {
@@ -207,6 +293,16 @@ test("4K backdrop selection respects display size and aspect ratio", () => {
   ] }, display);
   assert.equal(FOUR_K_WIDTH, 3840);
   assert.deepEqual(selected.map(item => item.filePath), ["/best.jpg", "/lower.jpg"]);
+});
+
+test("a provider cannot trigger an unbounded number of image downloads", () => {
+  const backdrops = Array.from({ length: MAX_BACKDROPS + 20 }, (_, index) => ({
+    file_path: `/safe-${index}.jpg`,
+    width: 3840,
+    height: 2160,
+    vote_average: index
+  }));
+  assert.equal(selectBackdrops({ backdrops }, { width: 1920, height: 1080 }).length, MAX_BACKDROPS);
 });
 
 test("ultrawide displays accept matching 4K-wide backdrops", () => {

@@ -134,12 +134,12 @@ Item {
   }
 
   function load() { enqueue("status", [], "") }
-  function setToken(token) { enqueue("token-set", [], String(token || "").trim()) }
+  function setToken(token) { enqueue("token-set", [], String(token || "").trim().slice(0, 4096)) }
   function clearToken() { enqueue("token-clear", [], "") }
-  function setFrameThrowerToken(token) { enqueue("framethrower-token-set", [], String(token || "").trim()) }
+  function setFrameThrowerToken(token) { enqueue("framethrower-token-set", [], String(token || "").trim().slice(0, 515)) }
   function clearFrameThrowerToken() { enqueue("framethrower-token-clear", [], "") }
-  function search(query) { enqueue("search", [String(query || "").trim()], "") }
-  function discover(query) { enqueue("discover", [String(query || "").trim()], "") }
+  function search(query) { enqueue("search", [String(query || "").trim().slice(0, 200)], "") }
+  function discover(query) { enqueue("discover", [String(query || "").trim().slice(0, 200)], "") }
   function setLanguage(value) {
     var clean = String(value || "en-US").trim()
     if (ready && language === clean) return
@@ -147,7 +147,7 @@ Item {
   }
   function downloadMovie(movieId) { if (!downloading) enqueue("download", [Number(movieId)], "") }
   function downloadDiscovery(title, year, tmdbId) {
-    if (!downloading) enqueue("download-discovery", [String(title || ""), Number(year) || 0, Number(tmdbId) || 0], "")
+    if (!downloading) enqueue("download-discovery", [String(title || "").slice(0, 200), Number(year) || 0, Number(tmdbId) || 0], "")
   }
   function setWallpaper(fileName) { enqueue("set", [String(fileName || "")], "") }
   function deleteWallpaper(fileName) { enqueue("delete", [String(fileName || "")], "") }

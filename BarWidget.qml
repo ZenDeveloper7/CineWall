@@ -41,14 +41,10 @@ BarWidget {
   function syncSettings() {
     if (wallpaperService) wallpaperService.setLanguage(setting("language", "en-US"))
   }
-  function posterUrl(path) {
-    var value = String(path || "")
-    return /^\/[A-Za-z0-9._-]+$/.test(value) ? "https://image.tmdb.org/t/p/w154" + value : ""
-  }
   function resultImage(result) {
     var localPreview = String(result && result.previewPath || "")
     if (localPreview) return Util.fileUrl(localPreview)
-    return posterUrl(result && result.posterPath)
+    return ""
   }
   function runSearch() {
     if (!root.wallpaperService) return
@@ -226,6 +222,7 @@ BarWidget {
               TextField {
                 id: tokenField
                 width: parent.width
+                maximumLength: 4096
                 password: true
                 placeholderText: "TMDB API Read Access Token"
                 foreground: root.bar ? root.bar.foreground : Color.foreground
@@ -329,6 +326,7 @@ BarWidget {
                 TextField {
                   id: frameThrowerTokenField
                   width: parent.width
+                  maximumLength: 515
                   password: true
                   placeholderText: "FrameThrower API token (ft_…)"
                   foreground: root.bar ? root.bar.foreground : Color.foreground
@@ -362,6 +360,7 @@ BarWidget {
               TextField {
                 id: searchField
                 width: parent.width
+                maximumLength: 200
                 visible: !root.discoveryMode || (root.wallpaperService && root.wallpaperService.frameThrowerConfigured)
                 placeholderText: root.discoveryMode ? "Describe a mood or scene…" : "Search for a movie…"
                 foreground: root.bar ? root.bar.foreground : Color.foreground

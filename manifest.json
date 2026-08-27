@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "zen.cinewall",
   "name": "CineWall",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "author": "Zen",
   "license": "MIT",
   "description": "Find films by title or FrameThrower visual references, then download display-matched 4K TMDB backdrops.",

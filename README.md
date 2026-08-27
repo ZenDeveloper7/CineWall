@@ -6,13 +6,13 @@ The plugin ID is `zen.cinewall`.
 
 ## About
 
-CineWall brings movie artwork into Omarchy without embedding shared API credentials. Its optional FrameThrower discovery mode turns visual ideas such as “neon rain at night” into films, while TMDB remains the source of downloadable 4K artwork. CineWall analyzes the focused display before fetching files, accepts only display-matched original backdrops at least 3840 pixels wide, shows per-file download progress, and provides confirmed controls for deleting one wallpaper or the full CineWall collection.
+CineWall brings movie artwork into Omarchy without embedding shared API credentials. Its optional FrameThrower discovery mode turns visual ideas such as “neon rain at night” into films, while TMDB remains the source of downloadable 4K artwork. CineWall analyzes the focused display before fetching files, accepts only display-matched original backdrops at least 3840 pixels wide, shows per-file download progress, and provides confirmed controls for deleting one wallpaper or the full CineWall collection. Provider metadata responses and credential input have explicit byte limits.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. The plugin displays TMDB's approved logo and required notice in its credits footer. Movie metadata and artwork remain subject to TMDB's terms and their respective owners' rights.
 
 FrameThrower is used only for optional reference discovery. CineWall displays its reduced-resolution reference thumbnails in search results, links the chosen reference back to its film identity, and obtains wallpaper files from TMDB—not FrameThrower. FrameThrower calls are credit-metered and governed by its Terms of Service and Intended Use Policy.
 
-Remote preview URLs never reach QML. CineWall accepts previews only from approved HTTPS FrameThrower hosts, rejects redirects, enforces media-type and byte limits, converts the result into a local user-only cache file, and displays only that local file.
+Remote preview URLs never reach QML. CineWall accepts previews only from the fixed TMDB image host or approved HTTPS FrameThrower hosts, rejects redirects, enforces media-type and byte limits, converts each result sequentially into a local user-only cache file under explicit ImageMagick resource limits, and displays only that local file.
 
 ## Screenshots
 
@@ -45,7 +45,7 @@ Before fetching image files, the helper reads `hyprctl -j monitors` and selects 
 - are landscape images;
 - are within 10% of the display's aspect ratio, avoiding severe cropping.
 
-All matching originals are downloaded. The highest-rated match is set immediately; the others are available through Omarchy's regular background cycle.
+Up to the 24 highest-rated matching originals are downloaded per operation, preventing a provider response from triggering unbounded network and disk use. The highest-rated match is set immediately; the others are available through Omarchy's regular background cycle.
 
 ## Requirements
 
